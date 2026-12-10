@@ -15,6 +15,7 @@ import tempfile
 
 from process import check_table, insert_to_db, read_from_db_to_write, sanitize_file, update_status, drop_table
 import drop_runs
+import drop_requests
 
 def upload_csv_file(url, http_client: HttpClient, file_path):
 
@@ -375,6 +376,10 @@ def main(run_id):
         records_processed=sum(row_counts.values()) - failed_rows,
         records_failed=failed_rows,
     )
+
+    if not failed and run_id:
+        stored = drop_requests.store_requests(run_id, exclude_files(read_folder))
+        logger.info(f"Stored {stored} rows in drop_requests for run {run_id}")
     return failed
 
 
