@@ -19,6 +19,7 @@ class Config:
         self.ENV_CODE = os.getenv("ENV_CODE")
         self.MSSQL_CONNECTION_ODBC = os.getenv("MSSQL_CONNECTION_ODBC")
         self.MYSQL_CONNECTION_STRING = os.getenv("MYSQL_CONNECTION_STRING")
+        self.POSTGRES_CONNECTION_STRING = os.getenv("POSTGRES_CONNECTION_STRING")
 
         if self.ENV_CODE == "dev":
             self.BASE_URL = os.getenv("DEV_BASE_URL")
