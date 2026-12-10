@@ -21,9 +21,11 @@ class HttpClient:
 
             content_type = response.headers.get("Content-Type", "")
             self.logger.info(f"Content-Type: {content_type}")
-            if content_type in [
+            # strip parameters like "; charset=..." and compare case-insensitively
+            media_type = content_type.split(";")[0].strip().lower()
+            if media_type in [
                 "application/zip",
-                "application/octect-stream",
+                "application/octet-stream",
             ] and file_path:
                 # Save the ZIP file to the specified path
                 with open(file_path, "wb") as file:

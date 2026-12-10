@@ -16,6 +16,21 @@ def get_db_connection():
     return SessionLocal()
 
 
+_pg_engine = None
+
+
+def get_engine_pg():
+    """Postgres engine, created once per process and reused."""
+    # e.g. postgresql+psycopg://user:pass@host:5432/dbname
+    global _pg_engine
+    if _pg_engine is None:
+        _pg_engine = create_engine(settings.POSTGRES_CONNECTION_STRING,
+                    pool_size=2,
+                    pool_pre_ping=True,   # test connection before using from pool
+                )
+    return _pg_engine
+
+
 def get_engine_mysql():
     engine = create_engine(settings.MYSQL_CONNECTION_STRING,
                 pool_size=5,

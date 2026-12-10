@@ -340,9 +340,13 @@ def sanitize_file(
     result = call_stored_procedure({}, table=table)
     logger.info(f"Result : {result}")
 
+    summary = json.loads(result[0])
+    if summary.get("status") != "COMPLETED":
+        raise RuntimeError(f"ProcessCalInput did not complete for {table}: {summary}")
 
     return {
         "original_rows": original_rows,
+        "rows": sum(c["recordCount"] for c in summary.get("codeSummary", [])),
         "success": True,
     }
 
@@ -389,14 +393,15 @@ def check_table(table: str, schema_name: str="input"):
         db.close()
 
 
-def insert_to_db(files: list[str], folder_name: str):
+def insert_to_db(files: list[str], folder_name: str, run_id: str = None):
     db = get_db_connection()
     try:
 
         for file_name in files:
             data = {
                 "file_name": file_name,
-                "folder_name": folder_name
+                "folder_name": folder_name,
+                "run_id": run_id,
             }
 
             result = db.query(

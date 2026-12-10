@@ -14,6 +14,7 @@ import shutil
 import tempfile
 
 from process import check_table, insert_to_db, read_from_db_to_write, sanitize_file, update_status, drop_table
+import drop_runs
 
 def upload_csv_file(url, http_client: HttpClient, file_path):
 
@@ -124,7 +125,7 @@ def run_request_batch(http_client):
     return response
 
 
-def run_download(http_client):
+def run_download(http_client, run_id=None):
     """Download + unzip + register in DB. Returns the folder holding the CSVs.
     The uploads/<timestamp> folder is created only when a zip was actually received."""
     timestamp = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
@@ -154,17 +155,17 @@ def run_download(http_client):
     unzip_file(zip_file_path=file_path, extract_to_folder=read_folder)
     files = exclude_files(read_folder)
     logger.info(f"Files in the folder: {files}")
-    insert_to_db(files=files, folder_name=read_folder)
+    insert_to_db(files=files, folder_name=read_folder, run_id=run_id)
     return read_folder
 
 
-def wait_and_download(http_client):
+def wait_and_download(http_client, run_id=None):
     """Request a batch, then poll every POLL_INTERVAL_SECONDS until the zip is ready."""
     run_request_batch(http_client)
     waited = 0
     while True:
         try:
-            return run_download(http_client)
+            return run_download(http_client, run_id)
         except requests.HTTPError as e:
             # 401/403 will never fix themselves by waiting
             if "HTTP Error: 401" in str(e) or "HTTP Error: 403" in str(e):
@@ -181,8 +182,10 @@ def wait_and_download(http_client):
 
 
 def run_process(read_folder):
+    """Load + match each file. Returns {file: row count from ProcessCalInput}."""
     files = exclude_files(read_folder)
     logger.info(f"Files in the folder: {files}")
+    row_counts = {}
     for file in files:
         file_path = os.path.join(read_folder, file)
         table_name = f"DROP_{os.path.splitext(file)[0]}"
@@ -202,6 +205,8 @@ def run_process(read_folder):
             logger.info(f"File {file} sanitized successfully.")
         else:
             raise RuntimeError(f"Sanitize failed for {file}: {result}")
+        row_counts[file] = result["rows"]
+    return row_counts
 
 
 def run_export(read_folder, suffix):
@@ -336,16 +341,19 @@ def uploadfile(
 #  Full pipeline (cron entry point)                                   #
 # ------------------------------------------------------------------ #
 
-def main():
+def main(run_id):
     """request -> poll (3 min) -> download -> process -> export -> fix header -> upload.
-    Any failure raises, so nothing is uploaded after a failed step."""
+    Any failure raises, so nothing is uploaded after a failed step.
+    Returns the list of final csv paths the upload did not accept."""
     http_client = create_app_context()
     suffix = datetime.now().strftime("%d%m")  # computed once so every step agrees
 
-    logger.info("=============== DROP pipeline started ===============")
-    read_folder = wait_and_download(http_client)
+    logger.info(f"=============== DROP pipeline started (run {run_id}) ===============")
+    read_folder = wait_and_download(http_client, run_id)
+    drop_runs.mark_downloaded(run_id)
 
-    run_process(read_folder)
+    row_counts = run_process(read_folder)
+    drop_runs.set_counts(run_id, records_received=sum(row_counts.values()))
 
     outputs = run_export(read_folder, suffix)
     expected = [final_name(f, read_folder, suffix) for f in exclude_files(read_folder)]
@@ -358,10 +366,16 @@ def main():
         logger.info(f"Header fixed: {path}")
 
     failed = run_upload(read_folder, suffix, http_client)
-    if failed:
-        raise RuntimeError(f"Upload not accepted for: {failed}")
-
-    logger.info("=============== DROP pipeline finished successfully ===============")
+    failed_rows = sum(
+        rows for file, rows in row_counts.items()
+        if final_name(file, read_folder, suffix) in failed
+    )
+    drop_runs.set_counts(
+        run_id,
+        records_processed=sum(row_counts.values()) - failed_rows,
+        records_failed=failed_rows,
+    )
+    return failed
 
 
 @app.command()
@@ -381,7 +395,21 @@ def run():
         except ImportError:
             pass  # no fcntl (Windows): run without a lock
 
-        main()
+        run_id = drop_runs.start_run(trigger_type="scheduled")
+        try:
+            failed = main(run_id)
+        except Exception as e:
+            drop_runs.finish_run(run_id, "failed", failure_reason=str(e))
+            raise
+
+        if failed:
+            drop_runs.finish_run(run_id, "completed_with_errors",
+                                 failure_reason=f"Upload not accepted for: {failed}")
+            logger.error(f"Upload not accepted for: {failed}")
+            raise typer.Exit(code=1)
+
+        drop_runs.finish_run(run_id, "completed")
+        logger.info("=============== DROP pipeline finished successfully ===============")
     except typer.Exit:
         raise
     except Exception as e:
