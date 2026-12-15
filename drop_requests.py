@@ -1,7 +1,7 @@
 import os
 
 import pandas as pd
-from sqlalchemy import text
+from sqlalchemy import Uuid, text
 
 from db import get_db_connection, get_engine_pg
 
@@ -23,7 +23,8 @@ def store_requests(run_id: str, files: list[str]) -> int:
                     chunk["run_id"] = run_id
                     chunk["file_name"] = file
                     chunk.to_sql("drop_requests", pg, schema="public", if_exists="append",
-                                 index=False, method="multi", chunksize=1000)
+                                 index=False, method="multi", chunksize=1000,
+                                 dtype={"run_id": Uuid(as_uuid=False)})
                     total += len(chunk)
     finally:
         db.close()
