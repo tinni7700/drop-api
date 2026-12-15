@@ -338,6 +338,36 @@ def uploadfile(
         raise
 
 
+@app.command()
+def storerequests(
+    run_id: str = typer.Option(..., "--run-id", help="public.drop_runs.id of the run"),
+    folder: str = typer.Option(..., "--folder", help="Download folder of that run, e.g. uploads/2026-12-14-10-00-05"),
+):
+    """Store a run's rows in public.drop_requests (re-run after a failed store).
+    Reads the MSSQL input.DROP_<file> tables, so run it before the next pipeline run replaces them.
+    Example: uv run main.py storerequests --run-id <uuid> --folder "uploads/2026-12-14-10-00-05"
+    """
+    try:
+        if not os.path.isdir(folder):
+            logger.error(f"Folder does not exist: {folder}")
+            raise typer.Exit(code=1)
+
+        existing = drop_requests.stored_count(run_id)
+        if existing:
+            logger.error(f"Run {run_id} already has {existing} rows in drop_requests. Not storing again.")
+            raise typer.Exit(code=1)
+
+        files = exclude_files(folder)
+        logger.info(f"Files in the folder: {files}")
+        stored = drop_requests.store_requests(run_id, files)
+        logger.info(f"--------------- Stored {stored} rows in drop_requests for run {run_id} ---------------")
+    except typer.Exit:
+        raise
+    except Exception as e:
+        logger.error(f"Error in storerequests : {e}")
+        raise
+
+
 # ------------------------------------------------------------------ #
 #  Full pipeline (cron entry point)                                   #
 # ------------------------------------------------------------------ #
