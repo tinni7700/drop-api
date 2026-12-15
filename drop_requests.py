@@ -8,6 +8,15 @@ from db import get_db_connection, get_engine_pg
 CHUNK_SIZE = 50_000
 
 
+def stored_count(run_id: str) -> int:
+    """Rows already in public.drop_requests for this run."""
+    with get_engine_pg().connect() as pg:
+        return pg.execute(
+            text("SELECT count(*) FROM public.drop_requests WHERE run_id = CAST(:run_id AS uuid)"),
+            {"run_id": run_id},
+        ).scalar_one()
+
+
 def store_requests(run_id: str, files: list[str]) -> int:
     """Copy Id, hashInput and code of each input.DROP_<file> table (MSSQL)
     into public.drop_requests (Postgres), in one transaction. Returns rows stored."""
